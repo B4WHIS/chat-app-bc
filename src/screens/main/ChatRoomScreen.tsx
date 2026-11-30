@@ -286,7 +286,10 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
         setMessages((prev) => {
           const realtimeIds = new Set(realtimeMessages.map((m) => m.id));
           // Giữ lại các tin nhắn cũ hơn đã tải thêm bằng infinite scroll
-          const olderPagedMessages = prev.filter((m) => !realtimeIds.has(m.id));
+          // Bỏ tin tạm "temp-": tin thật đã có trong snapshot (Firestore phát lại ngay bản ghi cục bộ)
+          const olderPagedMessages = prev.filter(
+            (m) => !realtimeIds.has(m.id) && !m.id.startsWith("temp-")
+          );
           return [...realtimeMessages, ...olderPagedMessages];
         });
 

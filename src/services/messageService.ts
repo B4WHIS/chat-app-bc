@@ -264,6 +264,7 @@ export const subscribeMessages = (
   const q = query(
     messagesRef,
     where("conversationId", "==", conversationId),
+    orderBy("createdAt", "desc"),
     limit(limitCount)
   );
 
@@ -347,6 +348,7 @@ export const loadMoreMessages = async (
       q = query(
         messagesRef,
         where("conversationId", "==", conversationId),
+        orderBy("createdAt", "desc"),
         startAfter(lastDoc),
         limit(limitCount)
       );
@@ -354,6 +356,7 @@ export const loadMoreMessages = async (
       q = query(
         messagesRef,
         where("conversationId", "==", conversationId),
+        orderBy("createdAt", "desc"),
         limit(limitCount)
       );
     }
