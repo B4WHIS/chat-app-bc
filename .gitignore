@@ -47,6 +47,7 @@ yarn-error.*
 .env
 
 *.md
+!README.md
 
 # Agent & temporary tools
 .agent/
