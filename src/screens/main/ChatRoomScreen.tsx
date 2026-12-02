@@ -686,13 +686,6 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
             <TouchableOpacity
               style={styles.headerIconBtn}
               activeOpacity={0.7}
-              onPress={() => Alert.alert("Cuộc gọi thoại", `Đang kết nối tới ${headerName}...`)}
-            >
-              <Ionicons name="call-outline" size={22} color={colors.primary} />
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.headerIconBtn}
-              activeOpacity={0.7}
               onPress={() =>
                 navigation?.navigate?.("ChatInfo", {
                   conversationId,
