@@ -63,4 +63,4 @@ Lần đầu mở phòng chat, console sẽ in link tạo index này.
 ## Nhóm thực hiện
 
 - Nguyễn Hoàng Thái Bình
-- Châu
+- Trần Hoài Châu
