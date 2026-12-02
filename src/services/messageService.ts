@@ -55,6 +55,7 @@ export interface SendMessageOptions {
   partnerUser?: IUser | { id: string; displayName?: string; avatarUrl?: string };
   myUser?: { id: string; displayName?: string; avatarUrl?: string };
   partnerId?: string;
+  group?: { memberIds: string[]; name: string }; // Có giá trị = gửi vào nhóm chat
 }
 
 /**
@@ -116,6 +117,79 @@ const ensureConversationExists = async (
 };
 
 /**
+ * Danh sách người đã tắt thông báo cuộc trò chuyện (để không gửi push cho họ)
+ */
+const getMutedBy = async (conversationId: string): Promise<string[]> => {
+  const snap = await getDoc(doc(db, "conversations", conversationId));
+  return (snap.data()?.mutedBy as string[] | undefined) || [];
+};
+
+/**
+ * Lấy các ảnh đã gửi trong cuộc trò chuyện (mới nhất trước) cho màn hình thông tin
+ */
+export const getConversationImages = async (conversationId: string): Promise<IMessage[]> => {
+  // 2 điều kiện == không cần composite index; sắp xếp ở máy
+  const snap = await getDocs(
+    query(
+      collection(db, "messages"),
+      where("conversationId", "==", conversationId),
+      where("type", "==", "image"),
+      limit(60)
+    )
+  );
+  const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<IMessage, "id">) }));
+  return list.sort((a, b) => normalizeTimestamp(b.createdAt) - normalizeTimestamp(a.createdAt));
+};
+
+/**
+ * Gửi tin vào nhóm: tăng unread cho mọi thành viên khác và gửi push cho từng người.
+ */
+const sendGroupMessage = async (
+  conversationId: string,
+  senderId: string,
+  group: { memberIds: string[]; name: string },
+  messagePayload: Omit<IMessage, "id">,
+  displayText: string,
+  senderName: string
+): Promise<IMessage> => {
+  const docRef = await addDoc(collection(db, "messages"), messagePayload);
+  const others = group.memberIds.filter((id) => id !== senderId);
+
+  const updatePayload: Record<string, unknown> = {
+    lastMessageText: displayText,
+    lastMessageSenderId: senderId,
+    lastMessageTimestamp: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    hiddenBy: arrayRemove(...group.memberIds),
+  };
+  others.forEach((id) => {
+    updatePayload[`unreadCount.${id}`] = increment(1);
+  });
+  await updateDoc(doc(db, "conversations", conversationId), updatePayload);
+
+  // Push chạy nền, lỗi không làm hỏng việc gửi tin
+  const mutedBy = await getMutedBy(conversationId).catch(() => [] as string[]);
+  others.filter((id) => !mutedBy.includes(id)).forEach(async (id) => {
+    try {
+      const profile = await getUserProfile(id);
+      const token = profile?.pushToken || profile?.fcmToken;
+      if (token) {
+        await sendPushNotification({
+          pushToken: token,
+          title: group.name,
+          body: `${senderName}: ${displayText}`,
+          data: { conversationId },
+        });
+      }
+    } catch (err) {
+      console.warn("Lỗi gửi push nhóm:", err);
+    }
+  });
+
+  return { id: docRef.id, ...messagePayload };
+};
+
+/**
  * Gửi tin nhắn vào Firestore.
  * 1. Đảm bảo conversation document tồn tại
  * 2. Ghi tin nhắn mới vào collection "messages"
@@ -134,6 +208,19 @@ export const sendMessage = async (
 
   const partnerUser = options?.partnerUser;
   const myUser = options?.myUser;
+
+  if (options?.group) {
+    return sendGroupMessage(conversationId, senderId, options.group, {
+      conversationId,
+      senderId,
+      text: trimmedText,
+      mediaUrls,
+      type: messageType,
+      status: "sent" as const,
+      createdAt: serverTimestamp(),
+    }, displayText, myUser?.displayName || "Thành viên");
+  }
+
   let partnerId = partnerUser?.id || options?.partnerId || "";
   // Đảm bảo partnerId luôn là đối phương, không bao giờ là chính senderId
   if (!partnerId || partnerId === senderId) {
@@ -207,6 +294,8 @@ export const sendMessage = async (
   if (partnerId && partnerId !== senderId) {
     (async () => {
       try {
+        // Đối phương đã tắt thông báo cuộc trò chuyện này thì không gửi push
+        if ((await getMutedBy(conversationId)).includes(partnerId)) return;
         const partnerProfile = await getUserProfile(partnerId);
         if (partnerProfile) {
           const targetToken = partnerProfile.pushToken || partnerProfile.fcmToken;
@@ -497,7 +586,8 @@ export const subscribeChatContacts = (
       convSnapshot.forEach((docSnap) => {
         const data = docSnap.data();
         // Phương án A: Chỉ tính các cuộc trò chuyện đã có ít nhất 1 tin nhắn
-        if (data.lastMessageText || data.lastMessageTimestamp) {
+        // Danh bạ chỉ gồm người đã chat 1-1, không tính thành viên nhóm
+        if (!data.isGroup && (data.lastMessageText || data.lastMessageTimestamp)) {
           const pIds = (data.participantIds as string[]) || [];
           pIds.forEach((pid) => {
             if (pid && pid !== currentUserId) {

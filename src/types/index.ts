@@ -50,6 +50,8 @@ export interface IConversation {
   hiddenBy?: string[]; // Mảng chứa userId đã ẩn / xoá mềm cuộc trò chuyện này
   deletedAt?: { [userId: string]: FirestoreDate }; // Thời điểm người dùng xóa cuộc trò chuyện (Phương án 2)
   typingUsers?: string[]; // Mảng chứa userId đang soạn tin nhắn (TASK-C3.2)
+  isGroup?: boolean; // true = chat nhóm (ID tự sinh, nhiều thành viên)
+  groupName?: string; // Tên nhóm
   updatedAt: FirestoreDate;
 }
 
@@ -69,6 +71,13 @@ export interface IMessage {
 export type MainStackParamList = {
   MainTabs: undefined;
   Search: undefined;
+  CreateGroup: { addToConversationId?: string; existingMemberIds?: string[] } | undefined;
+  ChatInfo: {
+    conversationId: string;
+    partnerId?: string;
+    partnerName?: string;
+    partnerAvatar?: string;
+  };
   ChatRoom: {
     conversationId?: string;
     partnerId?: string;

@@ -73,6 +73,8 @@ export const InboxScreen: React.FC<{ navigation?: any }> = ({ navigation }) => {
   const [activeFilter, setActiveFilter] = useState<FilterType>("all");
   const [refreshing, setRefreshing] = useState(false);
   const onlineUsersRef = useRef<Record<string, boolean>>({});
+  // Tên/avatar mới nhất lấy từ users (participantsMap có thể là bản cũ trước khi đổi tên)
+  const profilesRef = useRef<Record<string, { name: string; avatarUrl?: string }>>({});
 
   // Load real profile from Firestore
   useEffect(() => {
@@ -107,6 +109,10 @@ export const InboxScreen: React.FC<{ navigation?: any }> = ({ navigation }) => {
         const userMap: Record<string, boolean> = {};
         contactList.forEach((u) => {
           userMap[u.id] = Boolean(u.isOnline);
+          profilesRef.current[u.id] = {
+            name: u.displayName || u.email?.split("@")[0] || "Bạn bè",
+            avatarUrl: u.avatarUrl,
+          };
         });
         onlineUsersRef.current = { ...onlineUsersRef.current, ...userMap };
 
@@ -123,16 +129,24 @@ export const InboxScreen: React.FC<{ navigation?: any }> = ({ navigation }) => {
         setConversations((prev) => {
           let hasChanged = false;
           const next = prev.map((conv) => {
+            if (conv.isGroup) return conv;
             const partnerId = conv.participantIds?.find(
               (id) => id !== activeUid
             );
             if (!partnerId || userMap[partnerId] === undefined) return conv;
             const isOnline = Boolean(userMap[partnerId]);
-            if (conv.isOnline === isOnline) return conv;
+            const profile = profilesRef.current[partnerId];
+            if (
+              conv.isOnline === isOnline &&
+              conv.partnerName === profile.name &&
+              conv.partnerAvatar === profile.avatarUrl
+            ) return conv;
             hasChanged = true;
             return {
               ...conv,
               isOnline,
+              partnerName: profile.name,
+              partnerAvatar: profile.avatarUrl,
             };
           });
           return hasChanged ? next : prev;
@@ -149,6 +163,7 @@ export const InboxScreen: React.FC<{ navigation?: any }> = ({ navigation }) => {
   // Lấy danh sách ID bạn chat từ các cuộc hội thoại hiện có
   const partnerIdsKey = useMemo(() => {
     const ids = conversations
+      .filter((c) => !c.isGroup)
       .map((c) => c.participantIds?.find((id) => id !== currentUserId))
       .filter(Boolean) as string[];
     return Array.from(new Set(ids)).sort().join(",");
@@ -165,6 +180,7 @@ export const InboxScreen: React.FC<{ navigation?: any }> = ({ navigation }) => {
       setConversations((prev) => {
         let hasChanged = false;
         const next = prev.map((conv) => {
+          if (conv.isGroup) return conv;
           const partnerId = conv.participantIds?.find(
             (id) => id !== currentUserId
           );
@@ -196,6 +212,16 @@ export const InboxScreen: React.FC<{ navigation?: any }> = ({ navigation }) => {
         const mapped: ExtendedConversation[] = firestoreList
           .filter((conv) => !conv.hiddenBy?.includes(currentUid))
           .map((conv) => {
+          if (conv.isGroup) {
+            return {
+              ...conv,
+              partnerName: conv.groupName || "Nhóm chat",
+              partnerAvatar: undefined,
+              isPinned: conv.pinnedBy?.includes(currentUid) || false,
+              isMuted: conv.mutedBy?.includes(currentUid) || false,
+              isOnline: false,
+            };
+          }
           const partnerId = conv.participantIds?.find(
             (id) => id !== currentUid
           );
@@ -205,8 +231,13 @@ export const InboxScreen: React.FC<{ navigation?: any }> = ({ navigation }) => {
 
           return {
             ...conv,
-            partnerName: partner?.displayName || "Bạn chat",
-            partnerAvatar: partner?.avatarUrl,
+            partnerName:
+              (partnerId && profilesRef.current[partnerId]?.name) ||
+              partner?.displayName ||
+              "Bạn chat",
+            partnerAvatar:
+              (partnerId && profilesRef.current[partnerId]?.avatarUrl) ||
+              partner?.avatarUrl,
             isPinned: conv.pinnedBy?.includes(currentUid) || false,
             isMuted: conv.mutedBy?.includes(currentUid) || false,
             isOnline: partnerId
@@ -290,10 +321,7 @@ export const InboxScreen: React.FC<{ navigation?: any }> = ({ navigation }) => {
           return conv.isPinned === true;
         }
         if (activeFilter === "groups") {
-          return (
-            conv.partnerName?.includes("Team") ||
-            conv.partnerName?.includes("Nhóm")
-          );
+          return conv.isGroup === true;
         }
         return true;
       })
@@ -406,6 +434,11 @@ export const InboxScreen: React.FC<{ navigation?: any }> = ({ navigation }) => {
         markConversationAsRead(item.id, auth.currentUser.uid);
       }
 
+      if (item.isGroup) {
+        navigation?.navigate?.("ChatRoom", { conversationId: item.id, conversation: item });
+        return;
+      }
+
       const partnerId = item.participantIds?.find(
         (id) => id !== currentUserId
       );
@@ -439,8 +472,8 @@ export const InboxScreen: React.FC<{ navigation?: any }> = ({ navigation }) => {
   const handleStoryPress = useCallback(
     (user: IStoryUser) => {
       const currentUid = auth.currentUser?.uid || "current_user";
-      const existingConv = conversations.find((c) =>
-        c.participantIds?.includes(user.id)
+      const existingConv = conversations.find(
+        (c) => !c.isGroup && c.participantIds?.includes(user.id)
       );
 
       const convId =
@@ -588,12 +621,13 @@ export const InboxScreen: React.FC<{ navigation?: any }> = ({ navigation }) => {
         }
       />
 
-      {/* Floating Action Button (New Chat) */}
+      {/* Floating Action Button (Tạo nhóm) */}
       <Animated.View style={[styles.fabContainer, animatedFabStyle]}>
         <TouchableOpacity
           activeOpacity={0.85}
-          onPress={handleComposePress}
+          onPress={() => navigation?.navigate?.("CreateGroup")}
           style={styles.fabButton}
+          accessibilityLabel="Tạo nhóm"
         >
           <LinearGradient
             colors={["#3B7A59", "#2D6A4F"]}
@@ -601,7 +635,7 @@ export const InboxScreen: React.FC<{ navigation?: any }> = ({ navigation }) => {
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
           >
-            <Ionicons name="chatbubble-ellipses" size={24} color="#FFFFFF" />
+            <Ionicons name="people" size={24} color="#FFFFFF" />
           </LinearGradient>
         </TouchableOpacity>
       </Animated.View>

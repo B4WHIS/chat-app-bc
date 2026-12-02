@@ -164,6 +164,24 @@ export const subscribePartnersPresence = (
 };
 
 /**
+ * Đồng bộ tên/avatar vào participantsMap của mọi cuộc trò chuyện có user này,
+ * vì danh sách chat và phòng chat đọc bản sao lưu trong participantsMap.
+ */
+const syncParticipantProfile = async (
+  uid: string,
+  fields: { displayName?: string; avatarUrl?: string }
+): Promise<void> => {
+  const snap = await getDocs(
+    query(collection(db, "conversations"), where("participantIds", "array-contains", uid))
+  );
+  const updates: Record<string, string> = {};
+  for (const [key, value] of Object.entries(fields)) {
+    if (value !== undefined) updates[`participantsMap.${uid}.${key}`] = value;
+  }
+  await Promise.all(snap.docs.map((d) => updateDoc(d.ref, updates)));
+};
+
+/**
  * Lấy thông tin chi tiết của người dùng từ collection 'users'
  */
 export const getUserProfile = async (uid: string): Promise<IUser | null> => {
@@ -197,6 +215,7 @@ export const updateUserAvatar = async (uid: string, photoURL: string): Promise<v
     await updateDoc(userDocRef, {
       avatarUrl: photoURL,
     });
+    await syncParticipantProfile(uid, { avatarUrl: photoURL });
   } catch (error) {
     console.error("Lỗi cập nhật avatar:", error);
     throw error;
@@ -248,6 +267,7 @@ export const updateUserDisplayName = async (
     await updateDoc(userDocRef, {
       displayName: trimmedName,
     });
+    await syncParticipantProfile(uid, { displayName: trimmedName });
   } catch (error) {
     console.error('Lỗi cập nhật tên hiển thị:', error);
     throw error;

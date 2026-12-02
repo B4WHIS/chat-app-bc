@@ -37,6 +37,7 @@ import {
 import {
   setTypingStatus,
   subscribeTypingUsers,
+  subscribeConversation,
 } from "../../services/conversationService";
 import {
   getCachedMessages,
@@ -151,6 +152,23 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
     (!route?.params?.conversationId || route.params.conversationId === "conv-1") &&
     !partnerUser;
 
+  // Thông tin cuộc trò chuyện, lắng nghe realtime để cập nhật tên nhóm / thành viên mới
+  const [conversation, setConversation] = useState<IConversation | undefined>(
+    route?.params?.conversation
+  );
+  useEffect(() => {
+    if (isDefaultDemo || !conversationId) return;
+    return subscribeConversation(conversationId, (c) => c && setConversation(c));
+  }, [isDefaultDemo, conversationId]);
+
+  const isGroup = conversation?.isGroup === true;
+  const groupMemberIds = conversation?.participantIds || [];
+  const headerName = isGroup ? conversation?.groupName || "Nhóm chat" : partnerName;
+  const headerAvatar = isGroup ? undefined : partnerAvatar;
+  const groupOptions = isGroup
+    ? { group: { memberIds: groupMemberIds, name: headerName } }
+    : {};
+
   const [messages, setMessages] = useState<IMessage[]>(
     isDefaultDemo ? INITIAL_MESSAGES : []
   );
@@ -171,7 +189,7 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
   });
 
   useEffect(() => {
-    if (!partnerId || isDefaultDemo) return;
+    if (!partnerId || isDefaultDemo || isGroup) return;
 
     const unsubscribe = subscribeUserPresence(partnerId, (presence) => {
       setPartnerPresence(presence);
@@ -180,7 +198,7 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
     return () => {
       unsubscribe();
     };
-  }, [partnerId, isDefaultDemo]);
+  }, [partnerId, isDefaultDemo, isGroup]);
 
   // Cập nhật ID phòng chat đang mở (theo trạng thái Focus của màn hình) để tránh hiện popup đè khi đang đọc chat (TASK-B4.2)
   useFocusEffect(
@@ -424,6 +442,7 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
     // Gửi qua messageService
     try {
       await sendMessage(conversationId, currentUserId, trimmed, {
+        ...groupOptions,
         partnerUser:
           partnerUser ||
           (partnerId
@@ -510,6 +529,7 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
       await sendMessage(conversationId, currentUserId, "", {
         mediaUrls: [downloadUrl],
         type: "image",
+        ...groupOptions,
         partnerUser:
           partnerUser ||
           (partnerId
@@ -553,13 +573,16 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
   const renderMessageItem = ({ item, index }: ListRenderItemInfo<IMessage>) => {
     const isMyMessage = item.senderId === currentUserId;
     const isLastMyMessage = index === lastMyMessageIndex;
+    // Trong nhóm: tên/avatar lấy theo từng người gửi
+    const sender = isGroup ? conversation?.participantsMap?.[item.senderId] : undefined;
 
     return (
       <MessageBubble
         message={item}
         isMyMessage={isMyMessage}
-        senderAvatarUrl={partnerAvatar}
-        senderName={partnerName}
+        senderAvatarUrl={isGroup ? sender?.avatarUrl : partnerAvatar}
+        senderName={isGroup ? sender?.displayName || "Thành viên" : partnerName}
+        showSenderName={isGroup}
         showSeenLabel={isLastMyMessage}
         onPressImage={(url) => {
           setSelectedImage(url);
@@ -571,10 +594,10 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
   // Giao diện khi chưa có tin nhắn nào
   const renderEmptyChat = () => (
     <View style={styles.emptyContainer}>
-      <Avatar uri={partnerAvatar} name={partnerName} size={68} />
-      <Text style={[styles.emptyTitle, { color: colors.text }]}>{partnerName}</Text>
+      <Avatar uri={headerAvatar} name={headerName} size={68} />
+      <Text style={[styles.emptyTitle, { color: colors.text }]}>{headerName}</Text>
       <Text style={[styles.emptySubtitle, { color: colors.subtext }]}>
-        {partnerUser?.email ? `${partnerUser.email} • ` : ""}Hãy gửi lời chào đầu tiên để bắt đầu trò chuyện!
+        {isGroup ? `${groupMemberIds.length} thành viên • ` : partnerUser?.email ? `${partnerUser.email} • ` : ""}Hãy gửi lời chào đầu tiên để bắt đầu trò chuyện!
       </Text>
       <AppButton
         title="Gửi lời chào 👋"
@@ -596,7 +619,18 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
   };
 
   // Kiểm tra xem đối phương có đang soạn tin nhắn không (TASK-C3.2)
-  const isPartnerTyping = partnerId ? typingUsers.includes(partnerId) : false;
+  const typingOtherId = isGroup
+    ? typingUsers.find((id) => id !== currentUserId)
+    : partnerId && typingUsers.includes(partnerId)
+    ? partnerId
+    : undefined;
+  const isPartnerTyping = Boolean(typingOtherId);
+  const typingName = isGroup
+    ? conversation?.participantsMap?.[typingOtherId || ""]?.displayName || "Thành viên"
+    : partnerName;
+  const typingAvatar = isGroup
+    ? conversation?.participantsMap?.[typingOtherId || ""]?.avatarUrl
+    : partnerAvatar;
 
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.card }]}>
@@ -617,15 +651,20 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
 
           <View style={styles.headerInfo}>
             <Avatar
-              uri={partnerAvatar}
-              name={partnerName}
+              uri={headerAvatar}
+              name={headerName}
               size={42}
-              isOnline={partnerPresence.isOnline}
+              isOnline={isGroup ? undefined : partnerPresence.isOnline}
             />
             <View style={styles.headerTextContainer}>
               <Text style={[styles.partnerNameText, { color: colors.text }]} numberOfLines={1}>
-                {partnerName}
+                {headerName}
               </Text>
+              {isGroup ? (
+                <Text style={[styles.statusText, { color: colors.subtext }]}>
+                  {groupMemberIds.length} thành viên
+                </Text>
+              ) : (
               <View style={styles.statusRow}>
                 <View
                   style={[
@@ -639,6 +678,7 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
                     : formatLastSeen(partnerPresence.lastSeen)}
                 </Text>
               </View>
+              )}
             </View>
           </View>
 
@@ -646,14 +686,22 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
             <TouchableOpacity
               style={styles.headerIconBtn}
               activeOpacity={0.7}
-              onPress={() => Alert.alert("Cuộc gọi thoại", `Đang kết nối tới ${partnerName}...`)}
+              onPress={() => Alert.alert("Cuộc gọi thoại", `Đang kết nối tới ${headerName}...`)}
             >
               <Ionicons name="call-outline" size={22} color={colors.primary} />
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.headerIconBtn}
               activeOpacity={0.7}
-              onPress={() => Alert.alert("Thông tin", `Hội thoại ID: ${conversationId}`)}
+              onPress={() =>
+                navigation?.navigate?.("ChatInfo", {
+                  conversationId,
+                  partnerId: isGroup ? undefined : partnerId,
+                  partnerName,
+                  partnerAvatar,
+                })
+              }
+              accessibilityLabel="Thông tin cuộc trò chuyện"
             >
               <Ionicons name="information-circle-outline" size={24} color={colors.primary} />
             </TouchableOpacity>
@@ -681,8 +729,8 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
         {/* Chỉ báo đối phương đang soạn tin nhắn (TASK-C3.2) */}
         <TypingIndicator
           visible={isPartnerTyping}
-          partnerName={partnerName}
-          partnerAvatar={partnerAvatar}
+          partnerName={typingName}
+          partnerAvatar={typingAvatar}
         />
 
         {/* Thanh gõ tin nhắn ChatInputToolbar gắn AppButton ở đáy màn hình */}

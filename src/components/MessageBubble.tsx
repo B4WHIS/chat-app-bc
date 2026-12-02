@@ -18,6 +18,7 @@ export interface MessageBubbleProps {
   isMyMessage: boolean;
   senderAvatarUrl?: string;
   senderName?: string;
+  showSenderName?: boolean; // Chat nhóm: hiện tên người gửi trên bong bóng
   onPressImage?: (imageUrl: string) => void;
   showSeenLabel?: boolean; // Hiển thị nhãn "Đã xem" cạnh giờ gửi tin nhắn cuối (TASK-C3.3)
 }
@@ -102,6 +103,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   isMyMessage,
   senderAvatarUrl,
   senderName,
+  showSenderName = false,
   onPressImage,
   showSeenLabel = false,
 }) => {
@@ -215,6 +217,12 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           isMyMessage ? [styles.myBubble, { backgroundColor: colors.primary }] : [styles.partnerBubble, isDark && { backgroundColor: "#1F2937" }],
         ]}
       >
+        {showSenderName && !isMyMessage && (
+          <Text style={[styles.senderNameText, { color: colors.primary }]} numberOfLines={1}>
+            {senderName}
+          </Text>
+        )}
+
         {/* Render ảnh nếu có */}
         {renderMedia()}
 
@@ -277,6 +285,11 @@ const styles = StyleSheet.create({
   myBubble: {
     backgroundColor: "#2D6A4F",
     borderBottomRightRadius: 4,
+  },
+  senderNameText: {
+    fontSize: 12,
+    fontWeight: "700",
+    marginBottom: 2,
   },
   partnerBubble: {
     backgroundColor: "#E5E7EB",

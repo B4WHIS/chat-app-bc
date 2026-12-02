@@ -11,6 +11,7 @@ import {
   arrayUnion,
   arrayRemove,
   serverTimestamp,
+  deleteField,
 } from "firebase/firestore";
 import { db, auth } from "../config/firebase";
 import { IConversation, IUser } from "../types";
@@ -115,6 +116,91 @@ export const createConversationOnFirstMessage = async (
 
   await setDoc(convRef, newConversation, { merge: true });
   return newConversation;
+};
+
+/**
+ * Lắng nghe 1 cuộc trò chuyện theo thời gian thực (đổi tên nhóm, thêm/rời thành viên, ghim, tắt thông báo).
+ * Trả về null nếu chưa tồn tại (chat 1-1 chưa gửi tin đầu tiên).
+ */
+export const subscribeConversation = (
+  conversationId: string,
+  onUpdate: (conversation: IConversation | null) => void
+): (() => void) =>
+  onSnapshot(
+    doc(db, "conversations", conversationId),
+    (snap) => onUpdate(snap.exists() ? ({ id: snap.id, ...(snap.data() as any) } as IConversation) : null),
+    (err) => console.warn("Lỗi lắng nghe conversation:", err)
+  );
+
+/**
+ * Đổi tên nhóm (mọi thành viên đều được đổi)
+ */
+export const renameGroup = async (conversationId: string, groupName: string): Promise<void> => {
+  await updateDoc(doc(db, "conversations", conversationId), { groupName: groupName.trim() });
+};
+
+/**
+ * Thêm thành viên vào nhóm
+ */
+export const addGroupMembers = async (
+  conversationId: string,
+  members: { id: string; displayName?: string; avatarUrl?: string }[]
+): Promise<void> => {
+  const updates: Record<string, unknown> = {
+    participantIds: arrayUnion(...members.map((m) => m.id)),
+  };
+  members.forEach((m) => {
+    updates[`participantsMap.${m.id}`] = { displayName: m.displayName || "Bạn bè", avatarUrl: m.avatarUrl || "" };
+    updates[`unreadCount.${m.id}`] = 0;
+  });
+  await updateDoc(doc(db, "conversations", conversationId), updates);
+};
+
+/**
+ * Rời nhóm: bỏ mình khỏi participantIds nên nhóm không còn hiện trong danh sách chat của mình
+ */
+export const leaveGroup = async (conversationId: string, userId: string): Promise<void> => {
+  await updateDoc(doc(db, "conversations", conversationId), {
+    participantIds: arrayRemove(userId),
+    [`participantsMap.${userId}`]: deleteField(),
+    [`unreadCount.${userId}`]: deleteField(),
+  });
+  await clearCachedMessages(conversationId);
+};
+
+/**
+ * Tạo nhóm chat: ID tự sinh (không ghép uid như chat 1-1), mọi thành viên nằm trong participantIds
+ */
+export const createGroupConversation = async (
+  groupName: string,
+  members: { id: string; displayName?: string; avatarUrl?: string }[]
+): Promise<IConversation> => {
+  const convRef = doc(collection(db, "conversations"));
+  const creatorId = members[0].id;
+  const participantsMap: IConversation["participantsMap"] = {};
+  const unreadCount: Record<string, number> = {};
+  members.forEach((m) => {
+    participantsMap[m.id] = { displayName: m.displayName || "Bạn bè", avatarUrl: m.avatarUrl || "" };
+    unreadCount[m.id] = 0;
+  });
+
+  const group: IConversation = {
+    id: convRef.id,
+    isGroup: true,
+    groupName: groupName.trim(),
+    participantIds: members.map((m) => m.id),
+    participantsMap,
+    lastMessageText: "Đã tạo nhóm",
+    lastMessageSenderId: creatorId,
+    lastMessageTimestamp: serverTimestamp(),
+    unreadCount,
+    pinnedBy: [],
+    mutedBy: [],
+    hiddenBy: [],
+    updatedAt: serverTimestamp(),
+  };
+  await setDoc(convRef, group);
+  return group;
 };
 
 /**

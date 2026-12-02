@@ -64,7 +64,10 @@ export const SwipeableChatItem: React.FC<SwipeableChatItemProps> = React.memo(
       conversation.partnerName ||
       partner?.displayName ||
       "";
-    const avatarUrl = conversation.partnerAvatar || partner?.avatarUrl;
+    // Nhóm không lấy avatar của 1 thành viên, Avatar sẽ hiện chữ cái đầu tên nhóm
+    const avatarUrl = conversation.isGroup
+      ? undefined
+      : conversation.partnerAvatar || partner?.avatarUrl;
 
     const unreadCount =
       (currentUserId && conversation.unreadCount?.[currentUserId]) || 0;
