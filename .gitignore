@@ -42,6 +42,7 @@ yarn-error.*
 
 # Bỏ qua tất cả file Word
 *.docx
+*.pdf
 
 # Bỏ qua file môi trường
 .env
